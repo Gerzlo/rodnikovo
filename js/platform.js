@@ -4,6 +4,16 @@ const SAVE_KEY = 'rodnikovo-save-1';
 
 export const platform = {
   name: 'web',
+  readProgress(key) {
+    try { return JSON.parse(localStorage.getItem('rodnikovo-v1-' + key)); }
+    catch { return null; }
+  },
+  writeProgress(key, value) {
+    try {
+      if (value == null) localStorage.removeItem('rodnikovo-v1-' + key);
+      else localStorage.setItem('rodnikovo-v1-' + key, JSON.stringify(value));
+    } catch { /* Браузер может запретить локальные сохранения. */ }
+  },
   loadStars(count) {
     const stars = new Array(count).fill(0);
     try {

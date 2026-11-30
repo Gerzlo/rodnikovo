@@ -9,6 +9,7 @@ import { spawn, updParts, drawPart } from './fx.js';
 import { layoutLevel, drawLevel } from './board.js';
 import { NODES, DISTRICTS, drawMap, nodeAt, mapFocus, mapGrab, mapDrag, mapRelease, mapWheel, updMap } from './map.js';
 import { platform } from './platform.js';
+import { dailyDate, dailyConfig, snapshot, restore } from './attempt.js';
 
 const $=id=>document.getElementById(id);
 const cv=$('cv'),ctx=cv.getContext('2d'),stage=$('stage');
@@ -32,6 +33,16 @@ G.stars=platform.loadStars(LEVELS.length);
 function save(){platform.saveStars(G.stars);}
 const genCache=[];
 function levelData(i){if(!genCache[i])genCache[i]=generate(LEVELS[i]);return genCache[i];}
+const btnDaily = $('btnDaily');
+btnDaily.textContent = t('daily');
+const attemptKey = (i, day) => day ? 'daily-' + day : 'street-' + i + '-' + LEVELS[i].seed;
+function saveAttempt() {
+  platform.writeProgress(attemptKey(G.li, G.day), snapshot(G.L, G.moves));
+}
+let dailyBest = null;
+function restartLevel() {
+  startLevel(G.li, G.day);
+}
 
 /* ---------- ход игры ---------- */
 // Пересчитать, куда дошли вода и ток. Новые участки заполняются по очереди — вода «бежит» по трубам.
@@ -45,16 +56,24 @@ function refresh(){
   if(newly.length&&G.now>L.quiet)sound.play('flow',newly.length);
   return r;
 }
-function startLevel(i){
-  const data=levelData(i);if(!data){toast(t('genFail'));return;}
+function startLevel(i, day = null, saved = null){
+  const data=day ? generate(dailyConfig(day)) : levelData(i);if(!data){toast(t('genFail'));return;}
   G.autoNext=null;
   ov.hidden=true; // окно победы или проигрыша могло остаться открытым (нижняя кнопка «Заново»)
   G.li=i;const L=G.L=JSON.parse(JSON.stringify(data));L.state='play';G.moves=0;G.parts=[];
+  G.day = day;
+  const resumed = restore(L, saved);
+  if (resumed) G.moves = saved.moves;
+  else platform.writeProgress(attemptKey(i, day), null);
   L.quiet=G.now+900;L.lit=0; // первые мгновения улица наполняется молча
   for(const c of L.cells){c.turns=c.rot;c.anim=c.rot*Math.PI/2;for(const s of c.segs){s.f=0;s.was=false;s.fillAt=0;}}
   refresh();swap('level');
-  G.tut=-1;if(i===0&&!G.stars[0]){const c=pickHint();if(c)G.tut=L.cells.indexOf(c);}
+  G.tut=-1;if(!day&&!resumed&&i===0&&!G.stars[0]){const c=pickHint();if(c)G.tut=L.cells.indexOf(c);}
   layoutLevel();showScreenUi();updateHud();
+  if (resumed && (isStuck(L) || G.moves >= L.limit)) {
+    L.state = 'lost';
+    if (isStuck(L)) showStuck(); else showFail();
+  }
 }
 // Какую трубу подсказать: неправильную, рядом с уже заполненной сетью и ближе к источнику.
 function pickHint(){
@@ -83,13 +102,22 @@ function afterChange(){
   if(r.solved)win(r);
   else if(isStuck(L)){L.state='lost';setTimeout(()=>{if(G.L===L&&G.screen==='level'&&L.state==='lost'){sound.play('fail');showStuck();}},500);}
   else if(G.moves>=L.limit){L.state='lost';setTimeout(()=>{if(G.L===L&&G.screen==='level'&&L.state==='lost'){sound.play('fail');showFail();}},500);}
+  if (L.state !== 'won') saveAttempt();
 }
 const starsFor=m=>m<=G.L.t3?3:m<=G.L.t2?2:1;
 function win(r){
   const L=G.L,li=G.li;L.state='won';
   const st=starsFor(G.moves),first=!G.stars[li];
-  if(st>G.stars[li]){G.stars[li]=st;save();}
-  if(first)G.mapAnim={i:li,t0:0};
+  if (G.day) {
+    const key = 'best-' + G.day;
+    const previous = platform.readProgress(key);
+    dailyBest = Math.min(G.moves, Number.isSafeInteger(previous) && previous > 0 ? previous : Infinity, dailyBest ?? Infinity);
+    platform.writeProgress(key, dailyBest);
+  } else {
+    if(st>G.stars[li]){G.stars[li]=st;save();}
+    if(first)G.mapAnim={i:li,t0:0};
+  }
+  platform.writeProgress(attemptKey(li, G.day), null);
   const S=B.S;
   for(const c of L.cells){
     if(!(isLeaf(c.type)||c.type==='src'))continue;
@@ -99,15 +127,25 @@ function win(r){
   setTimeout(()=>{if(G.L===L&&G.screen==='level'&&L.state==='won'){sound.play('win');for(let k=0;k<st;k++)setTimeout(()=>sound.play('star',k),520+k*190);showWin(st);}},950+r.maxDepth*75);
 }
 function showWin(st){
+  if (G.day) {
+    showOverlay({title:t('dailyWin'),text:t('dailyResult',{m:G.moves,best:dailyBest}),
+      b1:{label:t('toMap'),fn:()=>goMap()},b2:{label:t('again'),fn:restartLevel}});
+    return;
+  }
   const L=G.L,li=G.li,moves=G.moves,nx=li+1<LEVELS.length&&unlocked(li+1);
   showOverlay({stars:st,title:t('winTitle',{s:streetName(LEVELS[li]),nets:netsText(L.nets)}),
     text:st===3?t('winPerfect',{m:moves}):t('winMore',{m:moves,t:L.t3}),
     b1:nx?{label:t('next'),fn:()=>goMap(li+1)}:{label:t('toMap'),fn:()=>goMap()},b2:{label:t('again'),fn:()=>startLevel(li)}});
 }
 function showFail(){
+  if (G.day) {
+    showOverlay({title:t('failTitle'),text:t('dailyFail'),
+      b1:{label:t('again'),fn:restartLevel},b2:{label:t('toMap'),fn:()=>goMap()}});
+    return;
+  }
   const li=G.li;
   showOverlay({title:t('failTitle'),text:t('failText'),
-    b1:{label:t('plus5'),fn:()=>{const L=G.L;fakeAd(()=>{if(G.L!==L||G.screen!=='level'||L.state!=='lost')return;L.limit+=5;L.state='play';updateHud();});}},
+    b1:{label:t('plus5'),fn:()=>{const L=G.L;fakeAd(()=>{if(G.L!==L||G.screen!=='level'||L.state!=='lost')return;L.limit+=5;L.state='play';saveAttempt();updateHud();});}},
     b2:{label:t('restart'),fn:()=>startLevel(li)}});
 }
 // Ржавая труба застряла в неправильном положении: улицу уже не решить, только заново.
@@ -118,6 +156,8 @@ function showStuck(){
 function fakeAd(fn){toast(t('ad'));platform.rewarded(fn);}
 function openLevel(i){
   const lv=LEVELS[i];G.autoNext=null;
+  const saved = platform.readProgress(attemptKey(i, null));
+  if (saved) { startLevel(i, null, saved); return; }
   if(lv.intro&&!G.stars[i])showOverlay({tag:t(lv.intro.tag),title:t('i_'+lv.intro.key+'_t'),text:t('i_'+lv.intro.key+'_p'),b1:{label:t('start'),fn:()=>startLevel(i)},b2:{label:t('cancel')}});
   else startLevel(i);
 }
@@ -157,6 +197,8 @@ let toastT=0;
 function toast(msg){toastEl.textContent=msg;toastEl.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{toastEl.hidden=true;},1300);}
 function showScreenUi(){
   const lv=G.screen==='level';
+  btnHint.hidden = lv && !!G.day;
+  mvStars.hidden = lv && !!G.day;
   btnBack.hidden=!lv;movesBox.hidden=!lv;mapBar.hidden=lv;lvlBar.hidden=!lv;btnSound.hidden=lv;if(lv)btnJump.hidden=true;
   requestAnimationFrame(fit);
 }
@@ -168,12 +210,18 @@ function updateHud(){
     tSub.textContent=done===0?t('subStart'):done===LEVELS.length?t('subDone'):t('subProgress',{a:done,b:LEVELS.length});
     tScore.textContent=`★ ${total}/${LEVELS.length*3}`;
     btnPlay.textContent=need&&!stars[ci]?t('needStars',{n:need}):t('play',{s:streetName(LEVELS[ci])});
+    if (unlocked(ci) && platform.readProgress(attemptKey(ci, null))) btnPlay.textContent = t('resume',{s:streetName(LEVELS[ci])});
     btnSound.classList.toggle('off',!sound.on);btnSound.setAttribute('aria-label',t(sound.on?'soundOn':'soundOff'));
   }else{
     const L=G.L,li=G.li;
     tTitle.textContent=streetName(LEVELS[li]);
     tSub.textContent=t('streetNo',{i:li+1,nets:netsText(L.nets)});
     tScore.textContent=stars[li]?'★ '+stars[li]+'/3':'★ —';
+    if (G.day) {
+      tTitle.textContent = t('daily');
+      tSub.textContent = G.day + ' · ' + netsText(L.nets);
+      tScore.textContent = dailyBest == null ? '—' : t('dailyBest',{n:dailyBest});
+    }
     const left=Math.max(0,L.limit-G.moves);
     if(mvLeft.textContent!==String(left)){mvLeft.textContent=left;mvLeft.classList.remove('bump');void mvLeft.offsetWidth;mvLeft.classList.add('bump');}
     mvFill.style.width=(left/L.limit*100)+'%';mvBar.classList.toggle('low',left<=3);
@@ -182,13 +230,28 @@ function updateHud(){
 }
 btnBack.addEventListener('click',()=>{ov.hidden=true;sound.play('ui');goMap();});
 btnPlay.addEventListener('click',()=>{const i=currentIdx();sound.play('ui');if(unlocked(i))openLevel(i);else toast(whyLocked(i));});
-btnRestart.addEventListener('click',()=>{if(G.screen==='level'){sound.play('ui');startLevel(G.li);}});
+btnRestart.addEventListener('click',()=>{if(G.screen==='level'){sound.play('ui');restartLevel();}});
+function openDaily() {
+  G.autoNext = null;
+  sound.play('ui');
+  const day = dailyDate(), i = currentIdx();
+  const saved = platform.readProgress(attemptKey(i, day));
+  const best = platform.readProgress('best-' + day);
+  dailyBest = Number.isSafeInteger(best) && best > 0 ? best : null;
+  const play = () => {
+    if (dailyDate() !== day) { openDaily(); return; }
+    startLevel(i, day, saved);
+  };
+  if (saved) play();
+  else showOverlay({tag:day,title:t('daily'),text:t('dailyGoal'),b1:{label:t('start'),fn:play},b2:{label:t('cancel')}});
+}
+btnDaily.addEventListener('click', openDaily);
 btnJump.addEventListener('click',()=>{sound.play('ui');mapFocus(currentIdx(),false);});
 btnSound.addEventListener('click',()=>{toast(t(sound.toggle()?'soundOn':'soundOff'));updateHud();});
 ov.addEventListener('click',e=>{if(e.target.closest('button'))sound.play('ui');},true);
 btnHint.addEventListener('click',()=>{
   const L=G.L;
-  if(G.screen!=='level'||L.state!=='play')return;
+  if(G.screen!=='level'||L.state!=='play'||G.day)return;
   fakeAd(()=>{if(G.L!==L||G.screen!=='level'||L.state!=='play')return;const c=pickHint();if(!c)return;const n=tapsToSolve(c);c.turns+=n;c.rot=c.turns&3;if(c.left!=null)c.left-=n;c.hintAt=G.now;G.tut=-1;sound.play('hint');afterChange();});
 });
 // На улице труба поворачивается сразу при касании. На карте касание открывает улицу, только если палец
