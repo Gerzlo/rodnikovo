@@ -234,7 +234,7 @@ function drawStatic(){
 export function drawLevel(){
   const L=G.L,now=G.now,tut=G.tut;
   const S=B.S,W=L.W,H=L.H,bx=B.x,by=B.y;
-  const pw=Math.round(G.VW*G.DPR),ph=Math.round(G.VH*G.DPR),key=[G.li,pw,ph,G.DPR,bx,by,S].join();
+  const pw=Math.round(G.VW*G.DPR),ph=Math.round(G.VH*G.DPR),key=[G.day ?? G.li,pw,ph,G.DPR,bx,by,S].join();
   // только что подключённый дом, фонарь или теплица подпрыгивает
   const bump=(c,x0,y0,draw)=>{
     const k=c.litAt?(now-c.litAt)/380:1;

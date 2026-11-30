@@ -2,6 +2,10 @@
 // для проверки можно задать в адресе: ?lang=en или ?lang=ru.
 // t('ключ', {число: 5}) — надпись с подстановкой; новые надписи добавлять сразу в оба словаря.
 const RU={
+  daily:'Улица дня', dailyGoal:'Соедини обе сети за минимум ходов. Вводы зданий тоже поворачиваются.',
+  dailyWin:'Улица дня пройдена!', dailyResult:'Ходов: {m}. Твой рекорд за день: {best}.',
+  dailyBest:'Рекорд: {n}', dailyFail:'Попробуй пройти эту же улицу за меньшее число ходов.',
+  resume:'Продолжить · {s}',
   title:'Родниково',
   street:'ул. {n}', streetNo:'Улица {i} · {nets}',
   subStart:'Посёлок ждёт воду', subDone:'Весь посёлок восстановлен', subProgress:'Восстановлено улиц: {a} из {b}',
@@ -32,6 +36,10 @@ const RU={
   i_turn_t:'Поворотные вводы', i_turn_p:'В старом посёлке трубу к дому никто не подвёл. Дома, фонари и теплицы на круглой площадке тоже поворачиваются: нажми, и повернётся их ввод.',
 };
 const EN={
+  daily:'Daily street', dailyGoal:'Connect both networks in as few moves as possible. Building connections rotate too.',
+  dailyWin:'Daily street complete!', dailyResult:'Moves: {m}. Your best today: {best}.',
+  dailyBest:'Best: {n}', dailyFail:'Try the same street again in fewer moves.',
+  resume:'Resume · {s}',
   title:'Rodnikovo',
   street:'{n} St', streetNo:'Street {i} · {nets}',
   subStart:'The village needs water', subDone:'The whole village is restored', subProgress:'Streets restored: {a} of {b}',

@@ -110,6 +110,49 @@ try {
   const browser = await chromium.launch();
   const T = Date.now();
 
+  /* Автосохранение и смена задачи дня. Отдельный профиль сохраняет тест кампании чистым. */
+  {
+    const profile = await browser.newContext({ ...devices['iPhone 13'] });
+    const p = await profile.newPage(), errs = watchErrors(p);
+    await p.clock.setFixedTime(new Date('2026-11-30T12:00:00Z'));
+    await p.goto(URL);
+    await openFromMap(p, 'touch');
+    const campaign = await H(p, 'level');
+    await tapCell(p, campaign, campaign.cells.find(c => c.taps > 0), 'touch');
+    const paused = await H(p, 'level');
+    await p.reload();
+    await p.tap('#btnPlay');
+    const restored = await H(p, 'level');
+    check('Кампания: после перезагрузки восстанавливаются ходы и поле',
+      restored.moves === 1 && JSON.stringify(restored.cells) === JSON.stringify(paused.cells));
+    await p.tap('#btnBack');
+    await p.tap('#btnDaily'); await p.tap('#ovB1');
+    const daily = await H(p, 'level');
+    await tapCell(p, daily, daily.cells.find(c => c.taps > 0), 'touch');
+    const suspended = await H(p, 'level');
+    await p.reload(); await p.tap('#btnDaily');
+    const continued = await H(p, 'level');
+    check('Улица дня: продолжение после перезагрузки, подсказка скрыта',
+      continued.moves === 1 && JSON.stringify(continued.cells) === JSON.stringify(suspended.cells) && !await p.isVisible('#btnHint'));
+    await p.tap('#btnRestart');
+    const reset = await H(p, 'level');
+    check('Улица дня: повтор той же задачи с нуля', reset.moves === 0 && JSON.stringify(reset.cells) === JSON.stringify(daily.cells));
+    const won = await solve(p, 'touch');
+    await p.waitForSelector('#ov:not([hidden])');
+    check('Улица дня: победа записывает рекорд и не даёт звёзды кампании', won.state === 'won' &&
+      (await p.textContent('#ovP')).includes('рекорд за день: ' + won.moves + '.') && (await H(p, 'stars')).every(s => s === 0));
+    await p.tap('#ovB1'); await p.tap('#btnPlay');
+    check('Улица дня сохранила попытку кампании', JSON.stringify((await H(p, 'level')).cells) === JSON.stringify(paused.cells));
+    await p.tap('#btnBack');
+    await p.clock.setFixedTime(new Date('2026-12-01T00:00:01Z'));
+    await p.tap('#btnDaily'); await p.tap('#ovB1');
+    const tomorrow = await H(p, 'level');
+    check('После полуночи UTC новая задача и новый рекорд', tomorrow.moves === 0 && (await p.textContent('#tScore')) === '—' &&
+      JSON.stringify(tomorrow.cells) !== JSON.stringify(daily.cells));
+    check('Автосохранение и улица дня работают без ошибок в консоли', errs.length === 0, errs.join(' | '));
+    await profile.close();
+  }
+
   /* 1. Телефон: все улицы подряд, как новый игрок */
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await ctx.newPage();
